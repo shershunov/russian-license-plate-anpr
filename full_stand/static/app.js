@@ -154,6 +154,10 @@ function resetDrag() {
 
 /* ── chrome ──────────────────────────────────────────────── */
 
+function isSettled(frame) {
+    return ['done', 'failed', 'cancelled'].includes(frame.status);
+}
+
 function renderChrome() {
     const frames = state.frames;
     const has = frames.length > 0;
@@ -173,7 +177,7 @@ function renderChrome() {
         dom.crumbExtra.textContent = frames.length > 1 ? `${frames.length} ${plural(frames.length, 'кадр', 'кадра', 'кадров')}` : '';
     }
 
-    const settled = frames.filter((f) => f.status === 'done' || f.status === 'failed' || f.status === 'cancelled').length;
+    const settled = frames.filter(isSettled).length;
     const busy = has && settled < frames.length;
     dom.progress.hidden = !busy;
     if (busy) {
@@ -421,22 +425,34 @@ dom.csvBtn.addEventListener('click', () => window.open('/api/export.csv', '_blan
 dom.clearBtn.addEventListener('click', reset);
 
 async function reset() {
-    state.frames.forEach((frame) => {
+    if (dom.clearBtn.disabled) return;
+    const history = new Set(state.frames.filter(isSettled));
+    dom.clearBtn.disabled = true;
+    try {
+        const response = await fetch('/api/jobs/clear', {method: 'POST'});
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    } catch (error) {
+        note(`Не удалось очистить историю. ${error.message}`, true);
+        return;
+    } finally {
+        dom.clearBtn.disabled = false;
+    }
+
+    const selected = current();
+    history.forEach((frame) => {
         if (frame.preview) URL.revokeObjectURL(frame.preview);
     });
-    state.frames = [];
-    state.index = 0;
-    state.active = null;
-    state.pinned = false;
-    shownId = null;
-    dom.frame.removeAttribute('src');
-    dom.stage.querySelectorAll('.hit').forEach((node) => node.remove());
-    dom.pane.innerHTML = '';
-    renderChrome();
-    try {
-        await fetch('/api/jobs/clear', {method: 'POST'});
-    } catch (error) { /* ignore */
+    state.frames = state.frames.filter((frame) => !history.has(frame));
+    state.index = Math.max(0, state.frames.indexOf(selected));
+    if (selected !== current() || !selected) {
+        state.active = null;
+        state.pinned = false;
+        shownId = null;
+        dom.frame.removeAttribute('src');
+        dom.stage.querySelectorAll('.hit').forEach((node) => node.remove());
     }
+    renderChrome();
+    renderBody();
 }
 
 /* ── stream ──────────────────────────────────────────────── */
