@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import csv
 import io
 import json
 import sys
@@ -152,18 +153,19 @@ async def clear() -> Dict:
 async def export() -> StreamingResponse:
     jobs: JobQueue = queue()
     buffer: io.StringIO = io.StringIO()
-    buffer.write('image;plate_num;subtype;confidence;detection;valid\n')
+    writer = csv.writer(buffer, delimiter=';', lineterminator='\n')
+    writer.writerow(['image', 'plate_num', 'subtype', 'confidence', 'detection', 'valid'])
     for summary in reversed(jobs.listing(config.history_limit)):
         if summary['status'] != DONE:
             continue
         job: Optional[Job] = jobs.get(summary['id'])
         if job is None or job.result is None:
             continue
-        name: str = job.filename.replace(';', ',')
         for plate in job.result['plates']:
-            buffer.write(f'{name};{plate["text"]};{plate["subtype"]};'
-                         f'{plate["confidence"]:.4f};{plate["detection"]:.4f};'
-                         f'{int(plate["valid"])}\n')
+            writer.writerow([
+                job.filename, plate['text'], plate['subtype'],
+                f'{plate["confidence"]:.4f}', f'{plate["detection"]:.4f}', int(plate['valid']),
+            ])
     headers: Dict[str, str] = {'Content-Disposition': 'attachment; filename="plates.csv"'}
     return StreamingResponse(iter([buffer.getvalue()]), media_type='text/csv', headers=headers)
 
